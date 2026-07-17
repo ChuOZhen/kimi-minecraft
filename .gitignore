@@ -1,0 +1,23 @@
+# Build outputs
+build/
+out/
+
+# Gradle cache bundled in project (kept local only)
+.gradle-home/
+
+# Downloaded local tools (Gradle / WiX) – not source code
+.tools/
+
+# IDE
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Saves created at runtime
+saves/

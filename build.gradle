@@ -1,0 +1,124 @@
+plugins {
+    id 'java'
+    id 'application'
+}
+
+group = 'com.minimc'
+version = '1.0.0'
+
+repositories {
+    mavenCentral()
+}
+
+ext {
+    gdxVersion = '1.14.2'
+    junitVersion = '5.11.4'
+}
+
+// The machine provides JDK 25; we compile to Java 17 bytecode (LibGDX 1.14.x baseline).
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+dependencies {
+    implementation "com.badlogicgames.gdx:gdx:${gdxVersion}"
+    implementation "com.badlogicgames.gdx:gdx-backend-lwjgl3:${gdxVersion}"
+    runtimeOnly "com.badlogicgames.gdx:gdx-platform:${gdxVersion}:natives-desktop"
+
+    testImplementation "org.junit.jupiter:junit-jupiter:${junitVersion}"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher"
+}
+
+application {
+    mainClass = 'com.minimc.DesktopLauncher'
+    applicationDefaultJvmArgs = ['--enable-native-access=ALL-UNNAMED', '-Xmx2g']
+}
+
+tasks.named('run') {
+    // Pass e.g. -Pargs=--smoke
+    if (project.hasProperty('args')) {
+        args(project.args.split(' '))
+    }
+}
+
+tasks.named('test') {
+    useJUnitPlatform()
+    testLogging {
+        events 'passed', 'failed', 'skipped'
+    }
+}
+
+// ---------------------------------------------------------------- packaging
+
+/**
+ * Fat JAR containing LibGDX and all dependencies. The application plugin's
+ * default distribution splits libraries, which complicates jpackage, so this
+ * single artifact is used for native bundling.
+ */
+tasks.register('shadowJar', Jar) {
+    dependsOn 'jar'
+    archiveClassifier = 'all'
+    duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+    from sourceSets.main.output
+    from configurations.runtimeClasspath.collect { it.isDirectory() ? it : zipTree(it) }
+    manifest {
+        attributes 'Main-Class': 'com.minimc.DesktopLauncher'
+    }
+}
+
+/**
+ * jpackage app-image: a runnable Windows folder with MiniMinecraftDemo.exe.
+ * Does not require WiX, so it works on a fresh Windows machine.
+ */
+tasks.register('jpackageImage', Exec) {
+    dependsOn 'shadowJar'
+    def jpackage = file("${System.getProperty('java.home')}/bin/jpackage${org.gradle.internal.os.OperatingSystem.current().windows ? '.exe' : ''}")
+    def outputDir = layout.buildDirectory.dir('jpackage').get().asFile
+    doFirst {
+        delete outputDir
+        outputDir.mkdirs()
+    }
+    commandLine jpackage,
+            '--input', shadowJar.archiveFile.get().asFile.parentFile.absolutePath,
+            '--name', 'MiniMinecraftDemo',
+            '--main-jar', shadowJar.archiveFile.get().asFile.name,
+            '--main-class', 'com.minimc.DesktopLauncher',
+            '--type', 'app-image',
+            '--dest', outputDir.absolutePath,
+            '--java-options', '--enable-native-access=ALL-UNNAMED',
+            '--java-options', '-Xmx2g',
+            '--win-console'
+}
+
+/**
+ * jpackage EXE installer. Requires WiX Toolset on the build machine.
+ * If WiX is missing, this task fails; use jpackageImage instead.
+ */
+tasks.register('jpackageInstaller', Exec) {
+    dependsOn 'shadowJar'
+    def jpackage = file("${System.getProperty('java.home')}/bin/jpackage${org.gradle.internal.os.OperatingSystem.current().windows ? '.exe' : ''}")
+    def outputDir = layout.buildDirectory.dir('installer').get().asFile
+    doFirst {
+        delete outputDir
+        outputDir.mkdirs()
+    }
+    commandLine jpackage,
+            '--input', shadowJar.archiveFile.get().asFile.parentFile.absolutePath,
+            '--name', 'MiniMinecraftSetup',
+            '--main-jar', shadowJar.archiveFile.get().asFile.name,
+            '--main-class', 'com.minimc.DesktopLauncher',
+            '--type', 'exe',
+            '--dest', outputDir.absolutePath,
+            '--java-options', '--enable-native-access=ALL-UNNAMED',
+            '--java-options', '-Xmx2g',
+            '--win-console',
+            '--win-dir-chooser',
+            '--win-shortcut'
+    doLast {
+        // jpackage appends a normalized version; rename to the canonical filename.
+        fileTree(outputDir).matching { include 'MiniMinecraftSetup-*.exe' }.each { f ->
+            f.renameTo(file("${outputDir}/MiniMinecraftSetup.exe"))
+        }
+    }
+}
